@@ -307,6 +307,19 @@ def get_optimizer(args, trainable_params) -> tuple[str, str, object]:
         optimizer_class = torch.optim.AdamW
         optimizer = optimizer_class(trainable_params, lr=lr, **optimizer_kwargs)
 
+    elif optimizer_type == "automagic3":
+        # Automagic3 (vendored from ostris/ai-toolkit, MIT - see the module
+        # docstring): self-adapting lr via group-polarity voting. fused is
+        # off by default here: the training loop clips grads and skips nan
+        # steps between backward and step(), which the fused backward-hook
+        # path bypasses. Opt in with --optimizer_args fused=True.
+        from library.automagic3 import Automagic3
+
+        optimizer_kwargs.setdefault("fused", False)
+        logger.info(f"use Automagic3 optimizer | {optimizer_kwargs}")
+        optimizer_class = Automagic3
+        optimizer = optimizer_class(trainable_params, lr=lr, **optimizer_kwargs)
+
     elif optimizer_type.endswith("schedulefree".lower()):
         try:
             import schedulefree as sf
@@ -451,6 +464,15 @@ def is_schedulefree_optimizer(optimizer: Optimizer, args: argparse.Namespace) ->
     return args.optimizer_type.lower().endswith("schedulefree".lower())  # or args.optimizer_schedulefree_wrapper
 
 
+def is_self_adaptive_optimizer(args: argparse.Namespace) -> bool:
+    """Optimizers that adapt the lr themselves (own the LR schedule).
+
+    Automagic3's polarity-voting controller writes the group lr; a real
+    torch LR scheduler would overwrite the adapted value every step.
+    """
+    return (getattr(args, "optimizer_type", None) or "").lower() == "automagic3"
+
+
 def get_dummy_scheduler(optimizer: Optimizer) -> Any:
     # dummy scheduler for schedulefree optimizer. supports only empty step(), get_last_lr() and optimizers.
     # this scheduler is used for logging only.
@@ -478,6 +500,11 @@ def get_scheduler_fix(args, optimizer: Optimizer, num_processes: int):
     """
     # if schedulefree optimizer, return dummy scheduler
     if is_schedulefree_optimizer(optimizer, args):
+        return get_dummy_scheduler(optimizer)
+
+    # self-adapting optimizers write group["lr"] themselves; a real LR
+    # scheduler would overwrite the adapted value on every step.
+    if is_self_adaptive_optimizer(args):
         return get_dummy_scheduler(optimizer)
 
     name = args.lr_scheduler
