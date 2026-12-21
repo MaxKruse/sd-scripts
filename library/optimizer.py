@@ -320,6 +320,20 @@ def get_optimizer(args, trainable_params) -> tuple[str, str, object]:
         optimizer_class = Automagic3
         optimizer = optimizer_class(trainable_params, lr=lr, **optimizer_kwargs)
 
+    elif optimizer_type == "automagic5":
+        # Automagic5 (vendored from ostris/ai-toolkit, MIT - see the module
+        # docstring): Householder-rotated Adafactor with a pooled cosine-SNR
+        # lr controller. Experimental upstream. Same kohya reasoning as
+        # Automagic3 for fused: the training loop clips grads and skips nan
+        # steps between backward and step(), which the fused backward-hook
+        # path bypasses. Opt in with --optimizer_args fused=True.
+        from library.automagic5 import Automagic5
+
+        optimizer_kwargs.setdefault("fused", False)
+        logger.info(f"use Automagic5 optimizer | {optimizer_kwargs}")
+        optimizer_class = Automagic5
+        optimizer = optimizer_class(trainable_params, lr=lr, **optimizer_kwargs)
+
     elif optimizer_type.endswith("schedulefree".lower()):
         try:
             import schedulefree as sf
@@ -467,10 +481,14 @@ def is_schedulefree_optimizer(optimizer: Optimizer, args: argparse.Namespace) ->
 def is_self_adaptive_optimizer(args: argparse.Namespace) -> bool:
     """Optimizers that adapt the lr themselves (own the LR schedule).
 
-    Automagic3's polarity-voting controller writes the group lr; a real
-    torch LR scheduler would overwrite the adapted value every step.
+    Automagic3's polarity-voting controller and Automagic5's pooled
+    cosine-SNR controller write the (group / pool) lr; a real torch LR
+    scheduler would overwrite the adapted value every step.
     """
-    return (getattr(args, "optimizer_type", None) or "").lower() == "automagic3"
+    return (getattr(args, "optimizer_type", None) or "").lower() in (
+        "automagic3",
+        "automagic5",
+    )
 
 
 def get_dummy_scheduler(optimizer: Optimizer) -> Any:
