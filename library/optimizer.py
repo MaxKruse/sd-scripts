@@ -334,6 +334,24 @@ def get_optimizer(args, trainable_params) -> tuple[str, str, object]:
         optimizer_class = Automagic5
         optimizer = optimizer_class(trainable_params, lr=lr, **optimizer_kwargs)
 
+    elif optimizer_type == "autolithium":
+        # AutoLithium: AdamW settle phase followed by a fresh Automagic5-style
+        # explore phase inside one optimizer. The phase handover needs the
+        # known step budget; it is not available when the optimizer is built
+        # outside kohya, so allow an explicit override.
+        from library.autolithium import AutoLithium
+
+        if (
+            "total_steps" not in optimizer_kwargs
+            and getattr(args, "max_train_steps", None)
+        ):
+            optimizer_kwargs["total_steps"] = int(args.max_train_steps)
+        if optimizer_kwargs.get("fused"):
+            raise ValueError("AutoLithium does not support fused=True")
+        logger.info(f"use AutoLithium optimizer | {optimizer_kwargs}")
+        optimizer_class = AutoLithium
+        optimizer = optimizer_class(trainable_params, lr=lr, **optimizer_kwargs)
+
     elif optimizer_type.endswith("schedulefree".lower()):
         try:
             import schedulefree as sf
@@ -482,12 +500,14 @@ def is_self_adaptive_optimizer(args: argparse.Namespace) -> bool:
     """Optimizers that adapt the lr themselves (own the LR schedule).
 
     Automagic3's polarity-voting controller and Automagic5's pooled
-    cosine-SNR controller write the (group / pool) lr; a real torch LR
-    scheduler would overwrite the adapted value every step.
+    cosine-SNR controller write the (group / pool) lr; AutoLithium runs its
+    own settle and explore phases. A real torch LR scheduler would overwrite
+    the adapted value every step.
     """
     return (getattr(args, "optimizer_type", None) or "").lower() in (
         "automagic3",
         "automagic5",
+        "autolithium",
     )
 
 
