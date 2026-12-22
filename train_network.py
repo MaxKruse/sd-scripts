@@ -504,6 +504,12 @@ class NetworkTrainer:
     def on_validation_step_end(self, args, accelerator, network, text_encoders, unet, batch, weight_dtype):
         pass
 
+    def on_train_step_end(
+        self, args, accelerator, network, optimizer, lr_scheduler, global_step, save_dtype, epoch_no
+    ):
+        """Called after every synchronized optimizer step (after saving and run-control commands)."""
+        pass
+
     # endregion
 
     def process_batch(
@@ -1948,6 +1954,9 @@ class NetworkTrainer:
                         run_controller.wait_while_paused(command_handlers, step=global_step)
                         progress_bar.unpause()
                     optimizer_train_fn()
+                    self.on_train_step_end(
+                        args, accelerator, network, optimizer, lr_scheduler, global_step, save_dtype, epoch
+                    )
 
                 current_loss = loss.detach().item()
                 loss_recorder.add(epoch=epoch, step=step, loss=current_loss)
