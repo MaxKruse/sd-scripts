@@ -507,8 +507,13 @@ class NetworkTrainer:
     def on_train_step_end(
         self, args, accelerator, network, optimizer, lr_scheduler, global_step, save_dtype, epoch_no
     ):
-        """Called after every synchronized optimizer step (after saving and run-control commands)."""
+        """Called after every synchronized optimizer step (after saving and run-control commands).
+        May return a ``(optimizer, lr_scheduler)`` pair to replace both for the next step."""
         pass
+
+    def get_scheduler_args(self, args):
+        """Args namespace passed to get_scheduler_fix; override to give a scheduler a different horizon."""
+        return args
 
     # endregion
 
@@ -1343,7 +1348,9 @@ class NetworkTrainer:
         train_dataset_group.set_max_train_steps(args.max_train_steps)
 
         # lr schedulerを用意する
-        lr_scheduler = optimizer_util.get_scheduler_fix(args, optimizer, accelerator.num_processes)
+        lr_scheduler = optimizer_util.get_scheduler_fix(
+            self.get_scheduler_args(args), optimizer, accelerator.num_processes
+        )
 
         # 実験的機能：勾配も含めたfp16/bf16学習を行う　モデル全体をfp16/bf16にする
         if args.full_fp16:
@@ -1954,9 +1961,14 @@ class NetworkTrainer:
                         run_controller.wait_while_paused(command_handlers, step=global_step)
                         progress_bar.unpause()
                     optimizer_train_fn()
-                    self.on_train_step_end(
+                    replaced = self.on_train_step_end(
                         args, accelerator, network, optimizer, lr_scheduler, global_step, save_dtype, epoch
                     )
+                    if replaced is not None:
+                        optimizer, lr_scheduler = replaced
+                        optimizer_train_fn, optimizer_eval_fn = optimizer_util.get_optimizer_train_eval_fn(
+                            optimizer, args
+                        )
 
                 current_loss = loss.detach().item()
                 loss_recorder.add(epoch=epoch, step=step, loss=current_loss)
